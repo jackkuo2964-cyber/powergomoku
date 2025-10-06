@@ -1,0 +1,960 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>技能五子棋</title>
+    <!-- 載入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 設定字體 -->
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #f7f7f7; }
+        .player-info { transition: all 0.3s; }
+        .player-info.active { box-shadow: 0 0 15px rgba(255, 255, 255, 0.7), 0 0 15px rgba(0, 0, 0, 0.2); transform: scale(1.02); }
+        .skill-btn {
+            background-color: #3b82f6;
+            color: white;
+            padding: 8px 12px;
+            border-radius: 8px;
+            transition: all 0.15s;
+            box-shadow: 0 4px #1d4ed8;
+            margin-top: 4px;
+            height: 80px; /* 統一按鈕高度 */
+        }
+        .skill-btn:hover:not(:disabled) { background-color: #2563eb; transform: translateY(1px); box-shadow: 0 3px #1d4ed8; }
+        .skill-btn:disabled { background-color: #9ca3af; box-shadow: 0 4px #4b5563; cursor: not-allowed; }
+        .skill-btn.active-skill { 
+            background-color: #10b981; /* 使用中：綠色 */
+            box-shadow: 0 4px #047857; 
+            animation: pulse 1s infinite; /* 使用中技能添加脈動效果 */
+        }
+        .draft-skill-card {
+            background-color: #e5e7eb;
+            color: #1f2937;
+            padding: 12px;
+            border-radius: 12px;
+            cursor: pointer;
+            transition: all 0.2s;
+            box-shadow: 0 4px #9ca3af;
+        }
+        .draft-skill-card:hover:not(.drafted) {
+            transform: translateY(-2px);
+            box-shadow: 0 6px #9ca3af;
+        }
+        .draft-skill-card.drafted {
+            background-color: #fecaca; /* 被選取後變色 */
+            color: #b91c1c;
+            cursor: not-allowed;
+            opacity: 0.7;
+        }
+        #boardCanvas {
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
+            background-color: #fcf1d8; /* 淺木色 */
+            border-radius: 12px;
+            cursor: pointer;
+        }
+        /* 修正：將紅色/橘色警告文字改為高亮且清晰的顏色 */
+        .cooldown-text { 
+            color: #facc15; /* 亮黃色 */
+            font-weight: bold;
+        }
+        .active-text {
+            color: #fff; /* 使用中文字為白色 */
+            font-weight: bold;
+        }
+        @keyframes pulse {
+          0%, 100% { transform: scale(1); }
+          50% { transform: scale(1.02); }
+        }
+    </style>
+</head>
+<body class="p-4 flex flex-col items-center min-h-screen">
+
+    <!-- 主標題與狀態區 -->
+    <header class="text-center mb-6 w-full max-w-2xl">
+        <h1 class="text-3xl font-bold text-gray-800 mb-2">技能五子棋</h1>
+        <div id="gameStatus" class="text-xl font-semibold p-3 rounded-xl shadow-md bg-white border border-gray-200">
+            遊戲準備中...
+        </div>
+    </header>
+
+    <!-- 技能選秀區域 -->
+    <div id="draftingArea" class="hidden w-full max-w-4xl text-center p-6 bg-white rounded-xl shadow-lg mb-6">
+        <h2 id="draftingStatus" class="text-2xl font-bold mb-4 text-gray-700">技能選擇中: 輪到 黑方 (⚫)</h2>
+        <div id="skillPoolContainer" class="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <!-- 技能池將由 JS 渲染 -->
+        </div>
+    </div>
+
+    <!-- 玩家資訊和技能控制面板 -->
+    <div id="gamePanels" class="flex flex-col md:flex-row justify-between w-full max-w-4xl gap-4 mb-6 hidden">
+        <!-- 黑子面板 (Player 1) -->
+        <div id="player1Panel" class="player-info w-full md:w-1/2 p-4 rounded-xl bg-gray-800 text-white shadow-xl">
+            <h2 class="text-2xl font-bold mb-2 flex items-center justify-between">
+                <span>⚫ 黑方</span>
+                <span id="energy1" class="text-yellow-400 text-3xl font-extrabold">能量: 3</span>
+            </h2>
+            <div class="text-sm italic mb-3">（有禁手：長連）</div>
+            <div id="skills1" class="grid grid-cols-2 gap-3">
+                <!-- 技能按鈕將由 JS 渲染 -->
+            </div>
+        </div>
+
+        <!-- 白子面板 (Player 2) -->
+        <div id="player2Panel" class="player-info w-full md:w-1/2 p-4 rounded-xl bg-white text-gray-800 shadow-xl border border-gray-200">
+            <h2 class="text-2xl font-bold mb-2 flex items-center justify-between">
+                <span>⚪ 白方</span>
+                <span id="energy2" class="text-yellow-600 text-3xl font-extrabold">能量: 3</span>
+            </h2>
+            <div class="text-sm italic mb-3">（無禁手）</div>
+            <div id="skills2" class="grid grid-cols-2 gap-3">
+                <!-- 技能按鈕將由 JS 渲染 -->
+            </div>
+        </div>
+    </div>
+
+    <!-- 棋盤區 -->
+    <div id="boardContainer" class="w-full max-w-4xl flex justify-center hidden">
+        <canvas id="boardCanvas"></canvas>
+    </div>
+
+    <!-- 訊息彈窗 (代替 alert/confirm) -->
+    <div id="messageModal" class="hidden fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-xl shadow-2xl p-6 w-full max-w-md text-center">
+            <h3 id="modalTitle" class="text-2xl font-bold mb-3 text-gray-800">訊息</h3>
+            <p id="modalMessage" class="mb-5 text-gray-600">這是彈窗訊息。</p>
+            <button id="modalCloseBtn" class="bg-red-500 hover:bg-red-600 text-white font-bold py-2 px-4 rounded-lg transition duration-150">
+                關閉
+            </button>
+        </div>
+    </div>
+
+<script>
+    // --- 遊戲設定 ---
+    const BOARD_SIZE = 15;
+    const CANVAS = document.getElementById('boardCanvas');
+    const CTX = CANVAS.getContext('2d');
+    const MAX_ENERGY = 8;
+    const ENERGY_INCREMENT = 1;
+
+    // --- 遊戲狀態 ---
+    let board = Array(BOARD_SIZE).fill(0).map(() => Array(BOARD_SIZE).fill(0));
+    let currentPlayer = 1; // 1: black, 2: white
+    let gamePhase = 'DRAFTING'; // 'DRAFTING', 'PLAYING'
+    let energy = { 1: 3, 2: 3 };
+    let cooldowns = { 1: {}, 2: {} }; // Stores remaining turns (回合數)
+    let playerSkills = { 1: {}, 2: {} }; // Stores the drafted skills
+    let forcedBanPosition = null; // {x, y} for white's forced ban
+    let activeSkill = null;
+    let pieceToTeleport = null;
+    let chainDropCount = 0;
+    let isRemoveBonusActive = false; // 新增：移除技能的額外落子限制標誌
+    let gameActive = true;
+    let cellSize = 0;
+    let draftTurn = 1; // Tracks drafting turn: 1, 2, 3, 4
+    let draftingPlayer = 1; // 1: black, 2: white
+
+    // --- DOM 元素 ---
+    const DOM = {
+        status: document.getElementById('gameStatus'),
+        energy1: document.getElementById('energy1'),
+        energy2: document.getElementById('energy2'),
+        skills1: document.getElementById('skills1'),
+        skills2: document.getElementById('skills2'),
+        player1Panel: document.getElementById('player1Panel'),
+        player2Panel: document.getElementById('player2Panel'),
+        modal: document.getElementById('messageModal'),
+        modalTitle: document.getElementById('modalTitle'),
+        modalMessage: document.getElementById('modalMessage'), 
+        modalCloseBtn: document.getElementById('modalCloseBtn'),
+        draftingArea: document.getElementById('draftingArea'),
+        draftingStatus: document.getElementById('draftingStatus'),
+        skillPoolContainer: document.getElementById('skillPoolContainer'),
+        gamePanels: document.getElementById('gamePanels'),
+        boardContainer: document.getElementById('boardContainer'),
+    };
+
+    // --- 技能定義 (中央池) ---
+    const SKILL_POOL = {
+        chainDrop: { cost: 4, cd: 2, name: '連鎖落子', desc: '本回合可多下一顆棋。', action: 'chainDrop' },
+        // 修正描述：移除後可多下一子
+        remove: { cost: 5, cd: 2, name: '移除', desc: '移除對手非關鍵棋，並獲得額外落子(不可獲勝)。', action: 'remove' },
+        teleport: { cost: 3, cd: 2, name: '傳送門', desc: '移動自己的棋子兩格內。', action: 'teleport_select' },
+        // 修正描述：禁手後可多下一子
+        forcedBan: { cost: 2, cd: 2, name: '強制禁手', desc: '禁止對手下一回合落子某點，並獲得額外落子。', action: 'forcedBan' }
+    };
+    
+    let availableSkills = { ...SKILL_POOL }; // Skills left to be drafted
+
+    // --- 實用函數 ---
+
+    /** 顯示自定義訊息彈窗 */
+    function showMessage(title, message, isGameOver = false) {
+        DOM.modalTitle.textContent = title;
+        DOM.modalMessage.innerHTML = message;
+        DOM.modalCloseBtn.textContent = isGameOver ? '重新開始' : '關閉';
+        DOM.modalCloseBtn.onclick = isGameOver ? resetGame : () => DOM.modal.classList.add('hidden');
+        DOM.modal.classList.remove('hidden');
+    }
+
+    /** 檢查玩家盤面上是否有任何棋子 */
+    function hasAnyPieces(player) {
+        for (let y = 0; y < BOARD_SIZE; y++) {
+            for (let x = 0; x < BOARD_SIZE; x++) {
+                if (board[y][x] === player) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** 座標轉換：從像素到網格索引 */
+    function getGridCoords(x, y) {
+        const boardStart = cellSize;
+        const relativeX = x - boardStart;
+        const relativeY = y - boardStart;
+        const gx = Math.round(relativeX / cellSize);
+        const gy = Math.round(relativeY / cellSize);
+
+        if (gx < 0 || gx >= BOARD_SIZE || gy < 0 || gy >= BOARD_SIZE) {
+            return null;
+        }
+
+        const centerX = boardStart + gx * cellSize;
+        const centerY = boardStart + gy * cellSize;
+        const distSq = (x - centerX) ** 2 + (y - centerY) ** 2;
+        const hitRadiusSq = (cellSize * 0.45) ** 2; 
+
+        if (distSq < hitRadiusSq) { 
+            return { x: gx, y: gy };
+        }
+        return null;
+    }
+
+    /** 繪製棋盤 */
+    function drawBoard() {
+        if (!cellSize || !CTX) return;
+
+        CTX.fillStyle = '#fcf1d8';
+        CTX.fillRect(0, 0, CANVAS.width, CANVAS.height);
+
+        CTX.strokeStyle = '#666';
+        CTX.lineWidth = 1.5;
+        const boardStart = cellSize;
+        const boardEnd = cellSize * BOARD_SIZE;
+
+        for (let i = 0; i < BOARD_SIZE; i++) {
+            const pos = boardStart + i * cellSize;
+            CTX.beginPath();
+            CTX.moveTo(pos, boardStart);
+            CTX.lineTo(pos, boardEnd);
+            CTX.stroke();
+            CTX.beginPath();
+            CTX.moveTo(boardStart, pos);
+            CTX.lineTo(boardEnd, pos);
+            CTX.stroke();
+        }
+
+        const starPoints = [
+            { x: 3, y: 3 }, { x: 11, y: 3 },
+            { x: 3, y: 11 }, { x: 11, y: 11 },
+            { x: 7, y: 7 }
+        ];
+        CTX.fillStyle = '#666';
+        starPoints.forEach(p => {
+            const centerX = boardStart + p.x * cellSize;
+            const centerY = boardStart + p.y * cellSize;
+            CTX.beginPath();
+            CTX.arc(centerX, centerY, 4, 0, Math.PI * 2);
+            CTX.fill();
+        });
+
+        board.forEach((row, y) => {
+            row.forEach((player, x) => {
+                if (player !== 0) {
+                    drawPiece(x, y, player);
+                }
+            });
+        });
+
+        // 繪製強制禁手標記
+        if (forcedBanPosition) {
+            const centerX = (forcedBanPosition.x + 1) * cellSize;
+            const centerY = (forcedBanPosition.y + 1) * cellSize;
+            
+            CTX.strokeStyle = '#f87171';
+            CTX.lineWidth = 4;
+            CTX.beginPath();
+            CTX.moveTo(centerX - cellSize / 4, centerY - cellSize / 4);
+            CTX.lineTo(centerX + cellSize / 4, centerY + cellSize / 4);
+            CTX.moveTo(centerX + cellSize / 4, centerY - cellSize / 4);
+            CTX.lineTo(centerX - cellSize / 4, centerY + cellSize / 4);
+            CTX.stroke();
+
+            CTX.fillStyle = '#f87171';
+            CTX.font = `${cellSize * 0.4}px Inter`;
+            CTX.textAlign = 'center';
+            CTX.textBaseline = 'middle';
+            CTX.fillText('禁', centerX, centerY);
+        }
+
+        // 繪製傳送門目標高亮
+        if (activeSkill === 'teleport_target' && pieceToTeleport) {
+            highlightPiece(pieceToTeleport.x, pieceToTeleport.y, '#f59e0b', 0.8);
+            
+            const range = 2;
+            for (let dx = -range; dx <= range; dx++) {
+                for (let dy = -range; dy <= range; dy++) {
+                    const tx = pieceToTeleport.x + dx;
+                    const ty = pieceToTeleport.y + dy;
+
+                    if (tx >= 0 && tx < BOARD_SIZE && ty >= 0 && ty < BOARD_SIZE && board[ty][tx] === 0) {
+                        if (dx !== 0 || dy !== 0) {
+                            const dist = Math.abs(dx) + Math.abs(dy);
+                            if (dist <= 2) {
+                                highlightSquare(tx, ty, '#34d399');
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** 繪製單顆棋子 */
+    function drawPiece(x, y, player) {
+        const centerX = (x + 1) * cellSize;
+        const centerY = (y + 1) * cellSize;
+        const radius = cellSize * 0.4;
+
+        CTX.beginPath();
+        CTX.arc(centerX, centerY, radius, 0, Math.PI * 2);
+
+        if (player === 1) { // Black
+            const gradient = CTX.createRadialGradient(centerX - radius / 3, centerY - radius / 3, radius / 3, centerX, centerY, radius);
+            gradient.addColorStop(0, '#333');
+            gradient.addColorStop(1, '#000');
+            CTX.fillStyle = gradient;
+        } else { // White
+            const gradient = CTX.createRadialGradient(centerX - radius / 3, centerY - radius / 3, radius / 3, centerX, centerY, radius);
+            gradient.addColorStop(0, '#f9f9f9');
+            gradient.addColorStop(1, '#ccc');
+            CTX.fillStyle = gradient;
+        }
+
+        CTX.fill();
+        CTX.strokeStyle = '#333';
+        CTX.lineWidth = 1;
+        CTX.stroke();
+    }
+
+    /** 突出顯示單個棋子 (用於技能選中) */
+    function highlightPiece(x, y, color, opacity) {
+        const centerX = (x + 1) * cellSize;
+        const centerY = (y + 1) * cellSize;
+        const radius = cellSize * 0.5;
+        
+        CTX.fillStyle = color;
+        CTX.globalAlpha = opacity;
+        CTX.beginPath();
+        CTX.arc(centerX, centerY, radius, 0, Math.PI * 2);
+        CTX.fill();
+        CTX.globalAlpha = 1.0;
+    }
+
+    /** 突出顯示單個格子 (用於傳送門目標) */
+    function highlightSquare(x, y, color) {
+        const startX = (x + 1) * cellSize - cellSize / 2;
+        const startY = (y + 1) * cellSize - cellSize / 2;
+        
+        CTX.fillStyle = color;
+        CTX.globalAlpha = 0.3;
+        CTX.fillRect(startX, startY, cellSize, cellSize);
+        CTX.globalAlpha = 1.0;
+    }
+    
+    /** 檢查五連勝負 */
+    function checkWin(x, y, player) {
+        const directions = [
+            [1, 0], [0, 1], [1, 1], [1, -1]
+        ];
+
+        for (const [dx, dy] of directions) {
+            let count = 1;
+
+            for (let i = 1; i < 5; i++) {
+                const nx = x + i * dx;
+                const ny = y + i * dy;
+                if (nx >= 0 && nx < BOARD_SIZE && ny >= 0 && ny < BOARD_SIZE && board[ny][nx] === player) {
+                    count++;
+                } else {
+                    break;
+                }
+            }
+
+            for (let i = 1; i < 5; i++) {
+                const nx = x - i * dx;
+                const ny = y - i * dy;
+                if (nx >= 0 && nx < BOARD_SIZE && ny >= 0 && ny < BOARD_SIZE && board[ny][nx] === player) {
+                    count++;
+                } else {
+                    break;
+                }
+            }
+
+            if (count >= 5) {
+                return true;
+            }
+        }
+        return false;
+    }
+    
+    /** 獲取 (x, y) 點上玩家棋子的最長連線長度 */
+    function checkMaxLineLength(x, y, player) {
+        const directions = [
+            [1, 0], [0, 1], [1, 1], [1, -1]
+        ];
+        let maxLength = 0;
+
+        for (const [dx, dy] of directions) {
+            let count = 1; 
+
+            for (let i = 1; i < BOARD_SIZE; i++) {
+                const nx = x + i * dx;
+                const ny = y + i * dy;
+                if (nx >= 0 && nx < BOARD_SIZE && ny >= 0 && ny < BOARD_SIZE && board[ny][nx] === player) {
+                    count++;
+                } else {
+                    break;
+                }
+            }
+
+            for (let i = 1; i < BOARD_SIZE; i++) {
+                const nx = x - i * dx;
+                const ny = y - i * dy;
+                if (nx >= 0 && nx < BOARD_SIZE && ny >= 0 && ny < BOARD_SIZE && board[ny][nx] === player) {
+                    count++;
+                } else {
+                    break;
+                }
+            }
+            maxLength = Math.max(maxLength, count);
+        }
+        return maxLength;
+    }
+
+
+    /** 檢查黑子禁手 (長連) */
+    function checkBan(x, y) {
+        if (currentPlayer !== 1) return false;
+        
+        const maxLength = checkMaxLineLength(x, y, 1);
+        
+        if (maxLength > 5) {
+            return true;
+        }
+        return false;
+    }
+    
+    
+    /** 增加能量 */
+    function addEnergy(player, amount) {
+        energy[player] = Math.min(MAX_ENERGY, energy[player] + amount);
+        updateUI();
+    }
+
+    /** 處理落子，包含核心邏輯和技能互動 */
+    function handleDrop(x, y) {
+        if (gamePhase !== 'PLAYING' || !gameActive || board[y][x] !== 0) return;
+
+        // 禁手位置檢查 (白方強制禁手)
+        if (forcedBanPosition && forcedBanPosition.x === x && forcedBanPosition.y === y) {
+            showMessage('禁止落子！', `白方發動了強制禁手技能，此點禁止落子。`);
+            return;
+        }
+
+        // 1. 執行臨時落子檢查
+        board[y][x] = currentPlayer; // Temporarily place for checks
+
+        // Check for Black Ban
+        if (currentPlayer === 1 && checkBan(x, y)) {
+            showMessage('禁手判負！', '黑方下出了**長連**禁手，白方獲勝！', true);
+            gameActive = false;
+            board[y][x] = 0; // Clean up temp piece
+            return;
+        }
+        
+        // 檢查移除技能的額外落子限制：不能直接獲勝
+        if (isRemoveBonusActive && checkWin(x, y, currentPlayer)) {
+            showMessage('規則限制！', '使用移除技能後的額外落子，**不能直接達成獲勝連線**。請選擇其他位置。');
+            board[y][x] = 0; // Clean up temp piece
+            return;
+        }
+
+        // --- All checks passed: Finalize the drop and proceed ---
+
+        // 2. 勝利檢查 (using the placed piece)
+        if (checkWin(x, y, currentPlayer)) {
+            const winner = currentPlayer === 1 ? '黑方 (⚫)' : '白方 (⚪)';
+            showMessage('遊戲結束！', `${winner} 獲勝！`, true);
+            gameActive = false;
+            return;
+        }
+
+        // 3. 能量處理 
+        addEnergy(currentPlayer, ENERGY_INCREMENT);
+
+        // 4. 處理連鎖落子 / 技能額外落子
+        if (chainDropCount > 0) {
+            chainDropCount--;
+            if (chainDropCount === 0) {
+                 if (isRemoveBonusActive) isRemoveBonusActive = false; // 清除移除獎勵狀態
+                 showMessage('技能結束', '額外落子完成，回合結束。');
+            } else {
+                 showMessage('連鎖落子進行中', '你還有一次額外落子機會。'); 
+                 drawBoard();
+                 return; // 停留在當前玩家
+            }
+        }
+        
+        // 5. 清除回合結束狀態 (只清除 activeSkill 和 isRemoveBonusActive)
+        if (activeSkill) activeSkill = null; 
+        if (isRemoveBonusActive) isRemoveBonusActive = false; 
+        
+        // 6. 禁手解除檢查：
+        // 強制禁手由白方 (2) 設定，針對黑方 (1)。
+        // 只有當前落子的玩家是**黑方 (1)** 時，禁手才解除。
+        if (forcedBanPosition && currentPlayer === 1) {
+            forcedBanPosition = null;
+        }
+
+        // 7. 冷卻處理 (回合數模式: 減少當前玩家所有技能的 CD)
+        for (const skillKey in playerSkills[currentPlayer]) {
+            cooldowns[currentPlayer][skillKey] = Math.max(0, cooldowns[currentPlayer][skillKey] - 1);
+        }
+
+        // 8. 切換玩家
+        currentPlayer = currentPlayer === 1 ? 2 : 1;
+        updateUI();
+        drawBoard();
+    }
+
+    /** 處理點擊事件 (通用) */
+    function handleCanvasClick(event) {
+        if (!gameActive || gamePhase !== 'PLAYING') return;
+
+        const rect = CANVAS.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
+
+        const grid = getGridCoords(x, y);
+
+        if (!grid) return;
+        const gx = grid.x;
+        const gy = grid.y;
+
+        if (!activeSkill) {
+            handleDrop(gx, gy);
+            return;
+        }
+
+        // --- 技能處理分支 ---
+
+        if (activeSkill === 'remove') {
+            const opponent = currentPlayer === 1 ? 2 : 1;
+            
+            if (board[gy][gx] === 0 || board[gy][gx] === currentPlayer) {
+                 showMessage('錯誤', '請點擊**對手的棋子**進行移除！');
+                return;
+            }
+            
+            const initialLineLength = checkMaxLineLength(gx, gy, opponent);
+
+            if (initialLineLength >= 3) {
+                // 修正：更明確的移除錯誤訊息
+                showMessage('錯誤', '**不能移除關鍵棋子！**該棋子是三連或四連線的一部分，請點擊其他棋子。');
+                return;
+            }
+
+            board[gy][gx] = 0;
+            
+            // --- 技能調整 2: 移除後獲得額外落子，且不能獲勝 ---
+            chainDropCount = 1;
+            isRemoveBonusActive = true;
+            
+            showMessage('移除成功', '對手的一顆棋子已被移除。**你獲得一次額外落子機會，但不能直接獲勝。**');
+            
+            // 處理回合切換 (不再直接切換，而是等待額外落子)
+            activeSkill = null;
+            updateUI();
+            drawBoard();
+            return;
+        }
+
+        if (activeSkill === 'teleport_select') {
+            if (board[gy][gx] !== currentPlayer) {
+                showMessage('錯誤', '請選擇你自己的棋子進行傳送！');
+                return;
+            }
+            pieceToTeleport = { x: gx, y: gy };
+            activeSkill = 'teleport_target';
+            // 修正亂碼：移除 LaTeX 語法
+            showMessage('傳送門：選擇目標', '請選擇兩格範圍內（曼哈頓距離小於或等於 2）的**空點**作為傳送目標。');
+            drawBoard();
+            return;
+        }
+
+        if (activeSkill === 'teleport_target') {
+            if (board[gy][gx] !== 0) {
+                showMessage('錯誤', '傳送目標必須是空點！');
+                return;
+            }
+            if (pieceToTeleport.x === gx && pieceToTeleport.y === gy) {
+                showMessage('錯誤', '不能原地傳送！');
+                return;
+            }
+            
+            const dist = Math.abs(pieceToTeleport.x - gx) + Math.abs(pieceToTeleport.y - gy);
+            if (dist > 2) {
+                showMessage('錯誤', '傳送距離不能超過 2 格！');
+                return;
+            }
+
+            board[gy][gx] = currentPlayer;
+            board[pieceToTeleport.y][pieceToTeleport.x] = 0;
+            
+            if (checkWin(gx, gy, currentPlayer)) {
+                const winner = currentPlayer === 1 ? '黑方 (⚫)' : '白方 (⚪)';
+                showMessage('遊戲結束！', `${winner} 獲勝！`, true);
+                gameActive = false;
+                return;
+            }
+            
+            showMessage('傳送成功', '棋子已成功傳送，回合結束。');
+
+            activeSkill = null;
+            pieceToTeleport = null;
+            forcedBanPosition = null;
+            currentPlayer = currentPlayer === 1 ? 2 : 1;
+            updateUI();
+            drawBoard();
+            return;
+        }
+
+        if (activeSkill === 'forcedBan') {
+            if (board[gy][gx] !== 0) {
+                 showMessage('錯誤', '強制禁手只能放置在空點上！');
+                return;
+            }
+            
+            forcedBanPosition = { x: gx, y: gy };
+            
+            // --- 技能調整 1: 強制禁手後獲得額外落子 ---
+            chainDropCount = 1;
+
+            showMessage('強制禁手設置完成', '下一回合黑方不能在此處落子。**你獲得一次額外落子機會。**');
+
+            activeSkill = null;
+            pieceToTeleport = null;
+            // 回合不切換，等待額外落子
+            updateUI();
+            drawBoard();
+            return;
+        }
+    }
+
+    /** 啟動技能 */
+    function activateSkill(player, skillKey) {
+        if (!gameActive || gamePhase !== 'PLAYING') return;
+        const skill = playerSkills[player][skillKey];
+        
+        if (player !== currentPlayer) {
+            showMessage('錯誤', '現在不是你的回合！');
+            return;
+        }
+        
+        // **取消機制**
+        if (activeSkill === skill.action) {
+            if (skillKey === 'teleport' || skillKey === 'remove' || skillKey === 'forcedBan') {
+                activeSkill = null;
+                pieceToTeleport = null;
+                // 注意：由於移除和禁手會給予額外落子，取消時不應該返還能量，但要取消當前的技能步驟。
+                showMessage('技能已取消', `${skill.name} 已取消，請繼續落子。`);
+                updateUI();
+                drawBoard();
+                return;
+            }
+        }
+        
+        // CD is turn count
+        const remainingCD = cooldowns[player][skillKey] || 0; 
+
+        if (energy[player] < skill.cost) {
+            showMessage('能量不足', `發動 ${skill.name} 需要 ${skill.cost} 點能量，你目前只有 ${energy[player]} 點。`);
+            return;
+        }
+        if (remainingCD > 0) {
+            // 訊息顯示 CD 回合數
+            showMessage('冷卻中', `${skill.name} 尚在冷卻中，還有 ${remainingCD} 回合才能使用。`); 
+            return;
+        }
+
+        // --- BUG FIX: 傳送門檢查 ---
+        if (skillKey === 'teleport' && !hasAnyPieces(player)) {
+             // 啟動失敗，退回能量並清除 CD
+            energy[player] += skill.cost;
+            cooldowns[player][skillKey] = Math.max(0, cooldowns[player][skillKey] - skill.cd);
+            activeSkill = null;
+
+            showMessage('無法使用', '盤面上沒有你自己的棋子可以傳送！請先下棋。');
+            updateUI();
+            return;
+        }
+        // --- END BUG FIX ---
+
+        if (activeSkill && activeSkill !== skill.action) {
+            showMessage('操作衝突', '請先完成當前的技能操作或點擊該技能按鈕取消！');
+            return;
+        }
+
+        // 扣除能量並設置冷卻時間
+        energy[player] -= skill.cost;
+        cooldowns[player][skillKey] = skill.cd; // 設定為回合數
+
+        activeSkill = skill.action;
+        
+        // 特殊技能處理
+        if (skillKey === 'chainDrop') {
+            chainDropCount = 2; 
+            showMessage('連鎖落子啟動', '本回合你可以額外再下一顆棋！請落第一顆子。');
+            activeSkill = null;
+            updateUI();
+            return;
+        }
+
+        if (skillKey === 'teleport') {
+            showMessage('傳送門：選擇棋子', '請點擊你盤面上**自己的一顆棋子**作為傳送門的起點。');
+            updateUI();
+            drawBoard();
+            return;
+        }
+        
+        if (skillKey === 'remove') {
+             showMessage('移除啟動', '請點擊**對手的一顆非關鍵棋子**進行移除，完成後將獲得額外落子機會。');
+             updateUI();
+             return;
+        }
+
+        if (skillKey === 'forcedBan') {
+             showMessage('強制禁手啟動', '請點擊**一個空點**，該點將成為對手下一回合的禁區，完成後將獲得額外落子機會。');
+             updateUI();
+             return;
+        }
+    }
+    
+    // --- 技能選秀邏輯 ---
+
+    /** 渲染技能選秀面板 */
+    function renderDraftingUI() {
+        DOM.draftingArea.classList.remove('hidden');
+        DOM.gamePanels.classList.add('hidden');
+        DOM.boardContainer.classList.add('hidden');
+        
+        const playerColor = draftingPlayer === 1 ? '黑方 (⚫)' : '白方 (⚪)';
+        const picksLeft = 2 - Object.keys(playerSkills[draftingPlayer]).length;
+        DOM.draftingStatus.textContent = `技能選擇中 (${picksLeft} 選擇權): 輪到 ${playerColor}`;
+
+        DOM.skillPoolContainer.innerHTML = '';
+        
+        for (const key in SKILL_POOL) {
+            const skill = SKILL_POOL[key];
+            const isAvailable = availableSkills.hasOwnProperty(key);
+            
+            const card = document.createElement('div');
+            card.className = `draft-skill-card flex flex-col justify-between ${isAvailable ? '' : 'drafted'}`;
+            card.innerHTML = `
+                <h3 class="text-xl font-bold">${skill.name}</h3>
+                <p class="text-sm my-1">${skill.desc}</p>
+                <div class="mt-2 text-xs font-mono">
+                    <p>費用: ${skill.cost}E</p>
+                    <p>冷卻: ${skill.cd}回合</p>
+                </div>
+                <button class="w-full mt-2 py-1 rounded font-semibold text-white transition duration-150 ${isAvailable ? 'bg-green-600 hover:bg-green-700' : 'bg-red-500 cursor-not-allowed'}" 
+                        ${isAvailable ? '' : 'disabled'} onclick="handleDraftClick('${key}')">
+                    ${isAvailable ? '選取' : '已選'}
+                </button>
+            `;
+            DOM.skillPoolContainer.appendChild(card);
+        }
+    }
+
+    /** 處理技能選取點擊 */
+    window.handleDraftClick = function(skillKey) {
+        if (gamePhase !== 'DRAFTING') return;
+
+        // 1. 分配技能
+        const player = draftingPlayer;
+        playerSkills[player][skillKey] = SKILL_POOL[skillKey];
+        delete availableSkills[skillKey];
+
+        // 2. 檢查是否選秀結束
+        const blackPicks = Object.keys(playerSkills[1]).length;
+        const whitePicks = Object.keys(playerSkills[2]).length;
+        
+        if (blackPicks === 2 && whitePicks === 2) {
+            startGame();
+            return;
+        }
+
+        // 3. 切換選秀玩家 (蛇形選秀: P1, P2, P2, P1...)
+        // 為了簡單，我們使用輪流選秀: P1, P2, P1, P2...
+        draftingPlayer = draftingPlayer === 1 ? 2 : 1;
+        draftTurn++;
+        renderDraftingUI();
+    }
+    
+    /** 進入遊戲階段 */
+    function startGame() {
+        gamePhase = 'PLAYING';
+        DOM.draftingArea.classList.add('hidden');
+        DOM.gamePanels.classList.remove('hidden');
+        DOM.boardContainer.classList.remove('hidden');
+        currentPlayer = 1; // 黑子先行
+        
+        // 初始化冷卻時間 (設為 0)
+        for(let p = 1; p <= 2; p++) {
+            for(const key in playerSkills[p]) {
+                cooldowns[p][key] = 0;
+            }
+        }
+        
+        showMessage('選秀完成', '黑方先行，遊戲開始！', false);
+        updateUI();
+        drawBoard();
+    }
+
+
+    /** UI 更新 (回合數模式，不需要定時器，只需在 updateUI 中檢查) */
+    function updateUI() {
+        // 狀態顯示
+        const playerColor = currentPlayer === 1 ? '黑方 (⚫)' : '白方 (⚪)';
+        DOM.status.textContent = `輪到 ${playerColor} 行棋`;
+        DOM.status.className = `text-xl font-semibold p-3 rounded-xl shadow-md ${currentPlayer === 1 ? 'bg-gray-800 text-white' : 'bg-white text-gray-800 border border-gray-200'}`;
+
+        // 玩家面板高亮
+        DOM.player1Panel.classList.toggle('active', currentPlayer === 1);
+        DOM.player2Panel.classList.toggle('active', currentPlayer === 2);
+
+        // 能量顯示
+        DOM.energy1.textContent = `能量: ${energy[1]}`;
+        DOM.energy2.textContent = `能量: ${energy[2]}`;
+        
+        // 渲染技能按鈕
+        renderSkillButtons(1, DOM.skills1);
+        renderSkillButtons(2, DOM.skills2);
+    }
+    
+    /** 渲染技能按鈕 */
+    function renderSkillButtons(player, container) {
+        container.innerHTML = '';
+        const skills = playerSkills[player];
+        
+        for (const skillKey in skills) {
+            const skill = skills[skillKey];
+            const remainingCD = cooldowns[player][skillKey] || 0; // CD is turn count
+
+            const isActive = activeSkill === skill.action;
+            
+            const btn = document.createElement('button');
+            btn.className = `skill-btn ${isActive ? 'active-skill' : ''} w-full flex flex-col items-center justify-center text-sm`;
+            btn.disabled = remainingCD > 0 || energy[player] < skill.cost || !gameActive || currentPlayer !== player;
+            
+            let btnText = `<span>${skill.name} (${skill.cost}E)</span>`;
+            
+            if (remainingCD > 0) {
+                // 修正：將冷卻文字顏色改為亮黃色，提高對比度
+                btnText += `<span class="cooldown-text text-xs">冷卻: ${remainingCD}回合</span>`;
+            } else if (isActive) {
+                // 修正：將使用中文字顏色改為白色，提高對比度
+                btnText = `<span>${skill.name} <span class="active-text">(使用中/取消)</span></span><span class="text-xs">點擊取消操作</span>`;
+            } else {
+                 btnText += `<span class="text-xs">${skill.desc}</span>`;
+            }
+            
+            btn.innerHTML = btnText;
+            btn.onclick = () => activateSkill(player, skillKey);
+            container.appendChild(btn);
+        }
+    }
+
+    /** 調整 Canvas 尺寸和繪製 */
+    function resizeCanvas() {
+        const size = Math.min(window.innerWidth * 0.95, window.innerHeight * 0.5, 600);
+        CANVAS.width = size;
+        CANVAS.height = size;
+        
+        cellSize = size / (BOARD_SIZE + 1); 
+        drawBoard();
+    }
+
+    /** 初始化遊戲 */
+    function initGame() {
+        CANVAS.addEventListener('click', handleCanvasClick);
+        window.addEventListener('resize', resizeCanvas);
+        
+        resizeCanvas();
+        updateUI();
+
+        startDrafting();
+    }
+    
+    /** 啟動選秀階段 */
+    function startDrafting() {
+        gamePhase = 'DRAFTING';
+        gameActive = true;
+        draftTurn = 1;
+        draftingPlayer = 1;
+        playerSkills = { 1: {}, 2: {} };
+        availableSkills = { ...SKILL_POOL };
+        
+        DOM.draftingArea.classList.remove('hidden');
+        DOM.gamePanels.classList.add('hidden');
+        DOM.boardContainer.classList.add('hidden');
+        
+        showMessage('歡迎！', 
+        `
+        遊戲將進入**技能選秀階段**。
+        <ul class="text-left mt-3 space-y-1 text-sm">
+            <li>**選秀規則：** 黑方 (⚫) 先手，雙方輪流選取 2 個技能。</li>
+            <li>**冷卻機制：** 技能冷卻時間現在以**回合數**計算（每個技能冷卻 2 回合）。</li>
+        </ul>
+        `, false);
+        
+        renderDraftingUI();
+    }
+
+    /** 重置遊戲 */
+    function resetGame() {
+        board = Array(BOARD_SIZE).fill(0).map(() => Array(BOARD_SIZE).fill(0));
+        currentPlayer = 1;
+        energy = { 1: 3, 2: 3 };
+        cooldowns = { 1: {}, 2: {} };
+        forcedBanPosition = null;
+        activeSkill = null;
+        pieceToTeleport = null;
+        chainDropCount = 0;
+        isRemoveBonusActive = false; // 重設移除獎勵狀態
+        gameActive = true;
+        
+        DOM.modal.classList.add('hidden');
+        startDrafting();
+    }
+
+
+    // 啟動遊戲
+    window.onload = initGame;
+
+</script>
+</body>
+</html>
